@@ -62,12 +62,13 @@ class NodegroupStack(Stack):
         # Placement group
         placement = ClusterPlacementGroup(self, "Placement")
 
-        # Launch template with EFA + placement group
+        # Launch template with EFA + placement group + cluster security group
         launch_template = EfaLaunchTemplate(
             self,
             "EfaLaunchTemplate",
             placement_group_name=placement.group_name,
             security_group=efa_sg,
+            cluster_security_group=cluster.cluster_security_group,
             instance_type=instance_type,
         )
 
@@ -83,7 +84,7 @@ class NodegroupStack(Stack):
             "EfaNodeGroup",
             cluster=cluster,
             node_role=node_role,
-            ami_type=eks.NodegroupAmiType.AL2023_ARM_64_STANDARD,
+            ami_type=eks.NodegroupAmiType.AL2023_X86_64_STANDARD,
             min_size=min_size,
             max_size=max_size,
             desired_size=desired_size,

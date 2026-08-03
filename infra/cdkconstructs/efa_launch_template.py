@@ -10,7 +10,7 @@ class EfaLaunchTemplate(Construct):
     This construct creates a launch template that:
     - Places instances in a cluster placement group
     - Configures the primary network interface as EFA-type
-    - Attaches a security group permitting all intra-group EFA traffic
+    - Attaches both the EFA security group and the EKS cluster security group
     """
 
     def __init__(
@@ -20,6 +20,7 @@ class EfaLaunchTemplate(Construct):
         *,
         placement_group_name: str,
         security_group: ec2.ISecurityGroup,
+        cluster_security_group: ec2.ISecurityGroup,
         instance_type: str,
     ) -> None:
         super().__init__(scope, id)
@@ -38,7 +39,10 @@ class EfaLaunchTemplate(Construct):
                     ec2.CfnLaunchTemplate.NetworkInterfaceProperty(
                         device_index=0,
                         interface_type="efa",
-                        groups=[security_group.security_group_id],
+                        groups=[
+                            security_group.security_group_id,
+                            cluster_security_group.security_group_id,
+                        ],
                     ),
                 ],
                 tag_specifications=[

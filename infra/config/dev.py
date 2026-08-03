@@ -12,7 +12,7 @@ DEV_CONFIG = {
     "availability_zone": "us-west-2a",
 
     # EFA Node group (future Fabric API)
-    "instance_type": "hpc7g.16xlarge",
+    "instance_type": "c5n.9xlarge",
     "min_size": 2,
     "max_size": 2,
     "desired_size": 2,

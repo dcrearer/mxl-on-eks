@@ -46,7 +46,7 @@ uv run cdk deploy --all
 
 ## EFA Node Group (Optional)
 
-The EFA-enabled node group (`hpc7g.16xlarge` with RDMA interfaces) is gated behind a context flag. It's intended for future use with the MXL Fabric API when cross-node memory sharing becomes available.
+The EFA-enabled node group (`c5n.9xlarge` with RDMA interfaces) is gated behind a context flag. It's intended for future use with the MXL Fabric API when cross-node memory sharing becomes available.
 
 ```bash
 # Deploy with EFA nodes enabled
@@ -56,6 +56,47 @@ uv run cdk deploy --all -c efa_enabled=true
 uv run cdk deploy --all
 ```
 
+### What the CDK configures automatically
+
+- EFA interface type on the primary ENI (via launch template)
+- Security group allowing all intra-group traffic (required for EFA/RDMA)
+- Cluster placement group for physical node proximity
+- AL2023 AMI (includes EFA driver by default)
+
+### Post-deploy: EFA Kubernetes device plugin
+
+Before pods can request EFA interfaces, you must install the AWS EFA device plugin DaemonSet:
+
+```bash
+helm repo add eks https://aws.github.io/eks-charts
+helm repo update
+helm install efa eks/aws-efa-k8s-device-plugin -n kube-system
+```
+
+Verify the plugin is running and EFA resources are advertised:
+
+```bash
+kubectl get daemonset -n kube-system efa-aws-efa-k8s-device-plugin
+kubectl get nodes -o=custom-columns='NAME:.metadata.name,EFA:.status.allocatable.vpc\.amazonaws\.com/efa'
+```
+
+This exposes `vpc.amazonaws.com/efa` as a schedulable resource. Pods request it via:
+
+```yaml
+resources:
+  limits:
+    vpc.amazonaws.com/efa: 1
+```
+
+### Node group labels
+
+| Node Group | Label | Use |
+|------------|-------|-----|
+| Standard (`c6i.4xlarge`) | `node.kubernetes.io/workload: mxl` | MXL Flow API (shared memory, same node) |
+| EFA (`c5n.9xlarge`) | `node.kubernetes.io/efa: true` | MXL Fabric API (cross-node RDMA) |
+
+Both node groups can run in parallel on the same cluster. Use `nodeSelector` in your manifests to target the appropriate group.
+
 ## Stacks
 
 | Stack | Description |
@@ -63,7 +104,7 @@ uv run cdk deploy --all
 | `NetworkStack` | VPC with subnets in two AZs (EKS requirement), NAT gateway in primary AZ |
 | `EksClusterStack` | EKS 1.35 cluster with OIDC provider |
 | `StandardNodegroupStack` | Managed node group with cluster placement group (c6i.4xlarge) |
-| `NodegroupStack` | EFA-enabled managed node group (hpc7g.16xlarge) — opt-in via `-c efa_enabled=true` |
+| `NodegroupStack` | EFA-enabled managed node group (c5n.9xlarge) — opt-in via `-c efa_enabled=true` |
 
 ## Deployment Options
 
