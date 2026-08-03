@@ -184,3 +184,19 @@ kubectl port-forward -n mxl svc/mxl-media-pod 9601:9600
 ```
 
 Then open http://localhost:9601/docs for the API explorer.
+
+## Fabric API Readiness (Future)
+
+The EFA node group is infrastructure prep for the MXL Fabric API, which will enable cross-node shared memory via RDMA. The following items may be required depending on the Fabric API's final requirements:
+
+| Item | Why | Status |
+|------|-----|--------|
+| Hugepages | RDMA libraries often require hugepages for pinned memory buffers | Not configured — may need `kubelet` args or a DaemonSet to allocate them |
+| Increased `/dev/shm` size | Cross-node shared memory may need larger buffers | Default is 64MB in containers; may need explicit `sizeLimit` |
+| Multiple EFA interfaces | `c5n.9xlarge` only supports 1 EFA interface; Fabric API may need more bandwidth | Would require larger instances (`c5n.18xlarge` = 4 EFA, `p5.48xlarge` = 32) |
+| GDR (GPUDirect RDMA) | Not relevant unless MXL uses GPU buffers | N/A for this use case |
+| `ibverbs` / `rdma-core` in container images | MXL Fabric containers need RDMA userspace libraries | Up to the MXL container images |
+| Pod security adjustments | RDMA may need `IPC_LOCK` capability or privileged mode | Add `securityContext.capabilities.add: ["IPC_LOCK"]` |
+| Network tuning | MTU 9001 (jumbo frames) for EFA performance | VPC default in AWS, should already be set |
+
+The biggest unknown is what the Fabric API will actually require at the pod level — whether it needs privileged access, specific device mounts (`/dev/infiniband/*`), or custom networking config. That will become clear when the API is available.
