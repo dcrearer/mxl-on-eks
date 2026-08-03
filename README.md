@@ -14,12 +14,9 @@ EKS 1.35 cluster with managed node groups in a cluster placement group, designed
 ```
 mxl-on-eks/
 ├── manifests/           # Kubernetes manifests
-│   ├── mxl-media-pod.yaml    # Multi-container pod (writer + reader + viewer)
 │   ├── mxl-writer.yaml       # Standalone writer deployment
 │   ├── mxl-reader.yaml       # Standalone reader deployment
-│   ├── mxl-viewer.yaml       # Standalone viewer (mxl2webrtc + mediamtx)
-│   ├── mxl-domain-pv.yaml    # PV/PVC for shared memory
-│   └── kube-deployment.yaml  # Legacy standalone deployments
+│   └── mxl-viewer.yaml       # Standalone viewer (mxl2webrtc + mediamtx)
 ├── infra/               # CDK Python infrastructure (UV-managed)
 │   ├── app.py           # CDK app entry point
 │   ├── stacks/          # CDK stacks
@@ -106,26 +103,11 @@ Both node groups can run in parallel on the same cluster. Use `nodeSelector` in 
 | `StandardNodegroupStack` | Managed node group with cluster placement group (c6i.4xlarge) |
 | `NodegroupStack` | EFA-enabled managed node group (c5n.9xlarge) — opt-in via `-c efa_enabled=true` |
 
-## Deployment Options
-
-There are two ways to deploy MXL workloads: a single multi-container pod, or standalone deployments with individual pods communicating over host shared memory.
-
-### Option 1: Multi-Container Pod (All-in-One)
-
-The MXL media pod bundles writer, reader, mxl2webrtc, and mediamtx in a single pod with an in-memory `emptyDir` volume. Simplest to deploy but less flexible.
-
-```bash
-kubectl apply -f manifests/mxl-media-pod.yaml
-kubectl port-forward -n mxl svc/mxl-media-pod 8888:8888
-```
-
-Then open http://localhost:8888/mxl2webrtc in your browser.
-
-### Option 2: Standalone Deployments (Recommended)
+## Deployment
 
 Individual pods for writer, reader, and viewer, communicating over the host's `/dev/shm` shared memory. This allows independent scaling, upgrades, and lifecycle management.
 
-#### Deploy
+### Deploy
 
 ```bash
 kubectl create namespace mxl --dry-run=client -o yaml | kubectl apply -f -
@@ -134,7 +116,7 @@ kubectl apply -f manifests/mxl-reader.yaml
 kubectl apply -f manifests/mxl-viewer.yaml
 ```
 
-#### How It Works
+### How It Works
 
 All pods mount the host's `/dev/shm` at `/domain` and use `hostIPC: true` to share POSIX shared memory segments. Pod affinity ensures all pods land on the same node.
 
@@ -153,7 +135,7 @@ The viewer pod includes a `pipeline-trigger` sidecar that automatically:
 2. Scans the domain for available flows
 3. Starts the encoding pipeline with detected video and audio flows
 
-#### View the Stream
+### View the Stream
 
 ```bash
 kubectl port-forward -n mxl svc/mxl-viewer 8888:8888
@@ -161,7 +143,7 @@ kubectl port-forward -n mxl svc/mxl-viewer 8888:8888
 
 Then open http://localhost:8888/mxl2webrtc in your browser.
 
-#### Verify Shared Memory
+### Verify Shared Memory
 
 ```bash
 # Check the reader can see writer flows
@@ -176,11 +158,7 @@ kubectl exec -n mxl deployment/mxl-viewer -c mxl2webrtc -- curl -s http://localh
 The mxl2webrtc container exposes a Swagger API for domain scanning and pipeline control:
 
 ```bash
-# Standalone viewer
 kubectl port-forward -n mxl svc/mxl-viewer 9601:9600
-
-# Multi-container pod
-kubectl port-forward -n mxl svc/mxl-media-pod 9601:9600
 ```
 
 Then open http://localhost:9601/docs for the API explorer.
