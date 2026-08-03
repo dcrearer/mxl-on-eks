@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reader-media-function
+  namespace: mxl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: reader-media-function
+  template:
+    metadata:
+      labels:
+        app: reader-media-function
+        mxl-component: "true"
+    spec:
+      hostIPC: true
+      nodeSelector:
+        node.kubernetes.io/workload: mxl
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values:
+                      - writer-media-function
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: reader-container
+          image: ghcr.io/cbcrc/mxl-reader:latest
+          imagePullPolicy: IfNotPresent
+          tty: true
+          stdin: true
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+              readOnly: true
+      volumes:
+        - name: mxl-domain
+          hostPath:
+            path: /dev/shm
+            type: Directory
+      restartPolicy: Always

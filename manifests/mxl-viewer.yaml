@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mxl-viewer
+  namespace: mxl
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mxl-viewer
+  template:
+    metadata:
+      labels:
+        app: mxl-viewer
+        mxl-component: "true"
+    spec:
+      hostIPC: true
+      nodeSelector:
+        node.kubernetes.io/workload: mxl
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values:
+                      - writer-media-function
+              topologyKey: kubernetes.io/hostname
+      initContainers:
+        - name: wait-for-flows
+          image: busybox:latest
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for MXL flows to appear in /domain..."
+              until ls /domain/*.mxl-flow 1>/dev/null 2>&1; do
+                echo "No flows yet, retrying in 2s..."
+                sleep 2
+              done
+              echo "Flows detected, proceeding."
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+              readOnly: true
+      containers:
+        - name: mxl2webrtc
+          image: ghcr.io/cbcrc/mxl2webrtc:latest
+          ports:
+            - containerPort: 9600
+              name: http
+          env:
+            - name: MXL_DOMAIN
+              value: /domain
+            - name: MEDIAMTX_WHIP_URL
+              value: http://localhost:8889/mxl2webrtc/whip
+            - name: MEDIAMTX_WEBRTC_URL
+              value: http://localhost:8889
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+              readOnly: true
+        - name: mediamtx
+          image: bluenviron/mediamtx:latest
+          ports:
+            - containerPort: 8889
+              name: webrtc
+            - containerPort: 8888
+              name: hls
+          env:
+            - name: MTX_WEBRTCADDITIONALHOSTS
+              value: "127.0.0.1"
+            - name: MTX_WEBRTCICETCPMUX
+              value: "8889"
+            - name: MTX_WEBRTCICEUDPMUX
+              value: ""
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+        - name: pipeline-trigger
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for mxl2webrtc API to be ready..."
+              until curl -sf http://localhost:9600/config >/dev/null 2>&1; do
+                sleep 2
+              done
+              echo "API ready. Scanning domain for flows..."
+              FLOWS=$(curl -sf "http://localhost:9600/scan-domain?domain_path=/domain")
+              echo "Scan response: $FLOWS"
+              VIDEO_UUID=$(echo "$FLOWS" | grep -o '"flow_uuid":"[^"]*","flow_label":"[^"]*","flow_grouphint":"[^"]*:video"' | grep -o '"flow_uuid":"[^"]*"' | cut -d'"' -f4)
+              AUDIO_UUID=$(echo "$FLOWS" | grep -o '"flow_uuid":"[^"]*","flow_label":"[^"]*","flow_grouphint":"[^"]*:audio"' | grep -o '"flow_uuid":"[^"]*"' | cut -d'"' -f4)
+              echo "Starting pipeline: video=$VIDEO_UUID audio=$AUDIO_UUID"
+              curl -sf -X POST http://localhost:9600/pipeline/start \
+                -H "Content-Type: application/json" \
+                -d "{\"domain_path\":\"/domain\",\"video_flow_uuid\":\"$VIDEO_UUID\",\"audio_flow_uuid\":\"$AUDIO_UUID\",\"use_mediamtx\":true}"
+              echo ""
+              echo "Pipeline started. Sleeping forever."
+              sleep infinity
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+      volumes:
+        - name: mxl-domain
+          hostPath:
+            path: /dev/shm
+            type: Directory
+      restartPolicy: Always
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mxl-viewer
+  namespace: mxl
+spec:
+  selector:
+    app: mxl-viewer
+  ports:
+    - name: mxl2webrtc-api
+      port: 9600
+      targetPort: 9600
+    - name: webrtc-media
+      port: 8889
+      targetPort: 8889
+    - name: hls
+      port: 8888
+      targetPort: 8888
+  type: ClusterIP
