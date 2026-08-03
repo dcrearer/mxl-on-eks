@@ -94,6 +94,24 @@ resources:
 
 Both node groups can run in parallel on the same cluster. Use `nodeSelector` in your manifests to target the appropriate group.
 
+### Scale EFA nodes to zero
+
+When not testing Fabric API, scale the EFA node group to zero to save costs. Update `infra/config/dev.py`:
+
+```python
+# EFA Node group (future Fabric API)
+"instance_type": "c5n.9xlarge",
+"min_size": 0,
+"max_size": 2,
+"desired_size": 0,
+```
+
+Then redeploy:
+
+```bash
+uv run cdk deploy MxlNodegroupStack -c efa_enabled=true
+```
+
 ## Stacks
 
 | Stack | Description |
