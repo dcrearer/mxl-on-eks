@@ -99,7 +99,7 @@ The `mxl-fabrics-proxy` enables MXL flows to be transferred between hosts. A pub
 ```
 Node A (publisher)                          Node B (subscriber)
 ┌──────────────────────┐                    ┌──────────────────────┐
-│ writer → /dev/shm/mxl│──► proxy ──TCP──►  │proxy → /dev/shm/mxl │──► reader
+│ writer → /dev/shm/mxl│──► proxy ──TCP──►  │proxy → /dev/shm/mxl  │──► reader
 └──────────────────────┘                    └──────────────────────┘
 ```
 
