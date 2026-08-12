@@ -1,28 +1,39 @@
 # MXL on EKS
 
-EKS 1.35 cluster with managed node groups in a cluster placement group, designed for low-latency MXL media workloads.
+EKS 1.35 cluster with managed node groups in a cluster placement group, designed for low-latency MXL media workloads with cross-node flow replication via `mxl-fabrics-proxy`.
 
 ## Architecture
 
 - **Single AZ** — all nodes colocated in one Availability Zone
 - **Cluster Placement Group** — minimizes inter-node latency
 - **Managed Node Group** — EKS-managed lifecycle with custom launch template
-- **EFA Interfaces (optional)** — high-bandwidth, low-latency networking for future Fabric API
+- **EFA Interfaces** — high-bandwidth, low-latency networking for fabric transport
+- **Cross-Node Replication** — `mxl-fabrics-proxy` bridges MXL flows between nodes over TCP (EFA/RDMA pending upstream fix)
 
 ## Project Structure
 
 ```
 mxl-on-eks/
-├── manifests/           # Kubernetes manifests
-│   ├── mxl-writer.yaml       # Standalone writer deployment
-│   ├── mxl-reader.yaml       # Standalone reader deployment
-│   └── mxl-viewer.yaml       # Standalone viewer (mxl2webrtc + mediamtx)
+├── manifests/                                    # Kubernetes manifests
+│   ├── mxl-writer.yaml                          # Writer on standard node
+│   ├── mxl-reader.yaml                          # Reader on standard node
+│   ├── mxl-viewer.yaml                          # Viewer (mxl2webrtc + mediamtx)
+│   ├── mxl-writer-efa.yaml                      # Writer on EFA publisher node
+│   ├── mxl-reader-efa.yaml                      # Reader on EFA subscriber node
+│   ├── mxl-fabrics-proxy.yaml                   # Publisher + Subscriber Deployments
+│   ├── mxl-fabrics-proxy-publisher-config.yaml  # Publisher proxy ConfigMap
+│   ├── mxl-fabrics-proxy-subscriber-config.yaml # Subscriber proxy ConfigMap
+│   └── mxl-fabrics-proxy-service.yaml           # Headless Service for discovery
 ├── infra/               # CDK Python infrastructure (UV-managed)
 │   ├── app.py           # CDK app entry point
 │   ├── stacks/          # CDK stacks
 │   ├── cdkconstructs/   # Reusable CDK constructs
 │   └── config/          # Environment configuration
-├── docs/adr/            # Architecture Decision Records
+├── docs/                # Documentation
+│   ├── adr/             # Architecture Decision Records
+│   ├── architecture-cross-node-replication.md
+│   ├── troubleshooting-fabrics-proxy.md
+│   └── logs-*.md        # Test logs
 └── README.md
 ```
 
@@ -38,92 +49,95 @@ mxl-on-eks/
 cd infra
 uv sync
 uv run cdk synth
-uv run cdk deploy --all
+uv run cdk deploy --all -c efa_enabled=true
 ```
 
-## EFA Node Group (Optional)
+## Node Groups
 
-The EFA-enabled node group (`c5n.9xlarge` with RDMA interfaces) is gated behind a context flag. It's intended for future use with the MXL Fabric API when cross-node memory sharing becomes available.
+| Node Group | Instance | Label | Purpose |
+|------------|----------|-------|---------|
+| Standard | `c6i.4xlarge` | `node.kubernetes.io/workload: mxl` | MXL Flow API (shared memory, same node) |
+| EFA | `c6i.32xlarge` | `node.kubernetes.io/efa: true` | Cross-node fabric transport |
+
+The EFA node group is gated behind a context flag:
 
 ```bash
-# Deploy with EFA nodes enabled
+# Deploy with EFA nodes
 uv run cdk deploy --all -c efa_enabled=true
 
-# Deploy without EFA nodes (default — cheaper, uses c6i.4xlarge)
+# Deploy without EFA nodes (default)
 uv run cdk deploy --all
 ```
 
-### What the CDK configures automatically
-
-- EFA interface type on the primary ENI (via launch template)
-- Security group allowing all intra-group traffic (required for EFA/RDMA)
-- Cluster placement group for physical node proximity
-- AL2023 AMI (includes EFA driver by default)
-
-### Post-deploy: EFA Kubernetes device plugin
-
-Before pods can request EFA interfaces, you must install the AWS EFA device plugin DaemonSet:
+### Post-deploy: EFA Kubernetes Device Plugin
 
 ```bash
 helm repo add eks https://aws.github.io/eks-charts
 helm repo update
-helm install efa eks/aws-efa-k8s-device-plugin -n kube-system
+helm install efa eks/aws-efa-k8s-device-plugin -n kube-system \
+  --set-string nodeSelector."node\.kubernetes\.io/efa"=true
 ```
 
-Verify the plugin is running and EFA resources are advertised:
+Verify:
 
 ```bash
 kubectl get daemonset -n kube-system efa-aws-efa-k8s-device-plugin
 kubectl get nodes -o=custom-columns='NAME:.metadata.name,EFA:.status.allocatable.vpc\.amazonaws\.com/efa'
 ```
 
-This exposes `vpc.amazonaws.com/efa` as a schedulable resource. Pods request it via:
-
-```yaml
-resources:
-  limits:
-    vpc.amazonaws.com/efa: 1
-```
-
-### Node group labels
-
-| Node Group | Label | Use |
-|------------|-------|-----|
-| Standard (`c6i.4xlarge`) | `node.kubernetes.io/workload: mxl` | MXL Flow API (shared memory, same node) |
-| EFA (`c5n.9xlarge`) | `node.kubernetes.io/efa: true` | MXL Fabric API (cross-node RDMA) |
-
-Both node groups can run in parallel on the same cluster. Use `nodeSelector` in your manifests to target the appropriate group.
-
-### Scale EFA nodes to zero
-
-When not testing Fabric API, scale the EFA node group to zero to save costs. Update `infra/config/dev.py`:
-
-```python
-# EFA Node group (future Fabric API)
-"instance_type": "c5n.9xlarge",
-"min_size": 0,
-"max_size": 2,
-"desired_size": 0,
-```
-
-Then redeploy:
+### Post-deploy: Label EFA Nodes for Proxy Roles
 
 ```bash
-uv run cdk deploy MxlNodegroupStack -c efa_enabled=true
+kubectl label node <publisher-node> mxl-fabrics-proxy/role=publisher
+kubectl label node <subscriber-node> mxl-fabrics-proxy/role=subscriber
 ```
 
-## Stacks
+## Cross-Node Flow Replication (mxl-fabrics-proxy)
 
-| Stack | Description |
-|-------|-------------|
-| `NetworkStack` | VPC with subnets in two AZs (EKS requirement), NAT gateway in primary AZ |
-| `EksClusterStack` | EKS 1.35 cluster with OIDC provider |
-| `StandardNodegroupStack` | Managed node group with cluster placement group (c6i.4xlarge) |
-| `NodegroupStack` | EFA-enabled managed node group (c5n.9xlarge) — opt-in via `-c efa_enabled=true` |
+The `mxl-fabrics-proxy` enables MXL flows to be transferred between hosts. A publisher proxy on the writer's node exposes flows, and a subscriber proxy on the reader's node pulls them into local shared memory.
 
-## Deployment
+```
+Node A (publisher)                          Node B (subscriber)
+┌──────────────────────┐                    ┌──────────────────────┐
+│ writer → /dev/shm/mxl│──► proxy ──TCP──►  │proxy → /dev/shm/mxl │──► reader
+└──────────────────────┘                    └──────────────────────┘
+```
 
-Individual pods for writer, reader, and viewer, communicating over the host's `/dev/shm` shared memory. This allows independent scaling, upgrades, and lifecycle management.
+### Deploy the Proxy
+
+```bash
+kubectl create namespace mxl --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f manifests/mxl-fabrics-proxy-publisher-config.yaml
+kubectl apply -f manifests/mxl-fabrics-proxy-subscriber-config.yaml
+kubectl apply -f manifests/mxl-fabrics-proxy-service.yaml
+kubectl apply -f manifests/mxl-fabrics-proxy.yaml
+kubectl apply -f manifests/mxl-writer-efa.yaml
+kubectl apply -f manifests/mxl-reader-efa.yaml
+```
+
+### Configure Subscriptions
+
+After the writer is producing flows, update the subscriber ConfigMap with:
+1. The publisher node's IP (from `kubectl get pod -n mxl -l mxl-fabrics-proxy/role=publisher -o jsonpath='{.items[0].status.hostIP}'`)
+2. The flow ID(s) from the writer (from `kubectl exec -n mxl deploy/writer-media-function-efa -- ls /domain/`)
+
+Then apply and restart:
+
+```bash
+kubectl apply -f manifests/mxl-fabrics-proxy-subscriber-config.yaml
+kubectl rollout restart deployment/mxl-fabrics-proxy-subscriber -n mxl
+```
+
+### Current Status
+
+| Transport | Status | Notes |
+|-----------|--------|-------|
+| TCP | ✅ Working | Video flows replicate cross-node (~27.7 MB/flow) |
+| EFA/RDMA | ❌ Blocked | `fi_getinfo` fails with IPv4 address hint — see ADR-009 |
+
+## Single-Node Deployment (Standard Node Group)
+
+The original deployment runs writer, reader, and viewer on the same standard node using `/dev/shm` shared memory.
 
 ### Deploy
 
@@ -133,25 +147,6 @@ kubectl apply -f manifests/mxl-writer.yaml
 kubectl apply -f manifests/mxl-reader.yaml
 kubectl apply -f manifests/mxl-viewer.yaml
 ```
-
-### How It Works
-
-All pods mount the host's `/dev/shm` at `/domain` and use `hostIPC: true` to share POSIX shared memory segments. Pod affinity ensures all pods land on the same node.
-
-```
-Writer (mxl-gst-testsrc)
-  → Host /dev/shm (mounted at /domain)
-    → Reader (mxl-info, monitors flows)
-    → Viewer pod:
-        → mxl2webrtc (reads MXL flows, encodes H264+Opus, publishes via WHIP)
-          → mediamtx (receives stream, serves over HLS/WebRTC/RTSP)
-            → Your Browser (HLS player at /mxl2webrtc)
-```
-
-The viewer pod includes a `pipeline-trigger` sidecar that automatically:
-1. Waits for the mxl2webrtc API to be ready
-2. Scans the domain for available flows
-3. Starts the encoding pipeline with detected video and audio flows
 
 ### View the Stream
 
@@ -164,35 +159,37 @@ Then open http://localhost:8888/mxl2webrtc in your browser.
 ### Verify Shared Memory
 
 ```bash
-# Check the reader can see writer flows
 kubectl exec -n mxl deployment/reader-media-function -- /app/mxl-info -d /domain -l
-
-# Check pipeline status
 kubectl exec -n mxl deployment/mxl-viewer -c mxl2webrtc -- curl -s http://localhost:9600/pipeline/status
 ```
 
-### MXL2WebRTC API
+## Stacks
 
-The mxl2webrtc container exposes a Swagger API for domain scanning and pipeline control:
+| Stack | Description |
+|-------|-------------|
+| `NetworkStack` | VPC with subnets in two AZs (EKS requirement), NAT gateway in primary AZ |
+| `EksClusterStack` | EKS 1.35 cluster with OIDC provider |
+| `StandardNodegroupStack` | Managed node group with cluster placement group (`c6i.4xlarge`) |
+| `NodegroupStack` | EFA-enabled managed node group (`c6i.32xlarge`) — opt-in via `-c efa_enabled=true` |
 
-```bash
-kubectl port-forward -n mxl svc/mxl-viewer 9601:9600
-```
+## Architecture Decision Records
 
-Then open http://localhost:9601/docs for the API explorer.
+| ADR | Topic |
+|-----|-------|
+| 001 | Kubernetes manifest improvements for EKS |
+| 002 | MXL shared memory colocation (Fabric API not yet available) |
+| 003 | Use hostPath /dev/shm for MXL domain (superseded by 006) |
+| 004 | Drop persistent storage |
+| 005 | Use x86_64 instances (MXL images are amd64 only) |
+| 006 | Use local PersistentVolume for MXL domain |
+| 007 | Multi-container pod for video flow visibility |
+| 008 | Scaling roadmap for broadcast production |
+| 009 | EFA provider IPv6 addressing issue |
 
-## Fabric API Readiness (Future)
+## Known Issues
 
-The EFA node group is infrastructure prep for the MXL Fabric API, which will enable cross-node shared memory via RDMA. The following items may be required depending on the Fabric API's final requirements:
+1. **EFA provider addressing** — The `mxl-fabrics-proxy` worker passes IPv4 to `fi_getinfo()` as the address hint. The EFA libfabric provider only resolves link-local IPv6 addresses. Tracked in ADR-009.
 
-| Item | Why | Status |
-|------|-----|--------|
-| Hugepages | RDMA libraries often require hugepages for pinned memory buffers | Not configured — may need `kubelet` args or a DaemonSet to allocate them |
-| Increased `/dev/shm` size | Cross-node shared memory may need larger buffers | Default is 64MB in containers; may need explicit `sizeLimit` |
-| Multiple EFA interfaces | `c5n.9xlarge` only supports 1 EFA interface; Fabric API may need more bandwidth | Would require larger instances (`c5n.18xlarge` = 4 EFA, `p5.48xlarge` = 32) |
-| GDR (GPUDirect RDMA) | Not relevant unless MXL uses GPU buffers | N/A for this use case |
-| `ibverbs` / `rdma-core` in container images | MXL Fabric containers need RDMA userspace libraries | Up to the MXL container images |
-| Pod security adjustments | RDMA may need `IPC_LOCK` capability or privileged mode | Add `securityContext.capabilities.add: ["IPC_LOCK"]` |
-| Network tuning | MTU 9001 (jumbo frames) for EFA performance | VPC default in AWS, should already be set |
+2. **Audio flow SIGFPE** — The proxy worker crashes with a floating point exception when handling continuous (audio) flows. This occurs with both TCP and EFA providers.
 
-The biggest unknown is what the Fabric API will actually require at the pod level — whether it needs privileged access, specific device mounts (`/dev/infiniband/*`), or custom networking config. That will become clear when the API is available.
+3. **Deployment strategy** — Proxy deployments use `strategy: Recreate` because `hostPort: 2283` prevents rolling updates (two pods can't bind the same port on the same node).
