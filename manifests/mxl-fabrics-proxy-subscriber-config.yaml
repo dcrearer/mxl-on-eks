@@ -1,0 +1,80 @@
+###############################################################################
+# mxl-fabrics-proxy ConfigMap — Subscriber Role (Reader-Side)
+#
+# This config is for the proxy running on the node that hosts the MXL reader.
+# It:
+#   1. Exposes a local domain (for the reader to consume from)
+#   2. Subscribes to flows from the publisher proxy (writer node)
+#
+# The subscription pulls remote flows from the publisher and maps them into
+# the local domain at /dev/shm/mxl — the reader pod then accesses them
+# via its shared memory mount.
+#
+# Peer Discovery:
+#   The publisher proxy is discovered via the headless Service DNS:
+#     mxl-fabrics-proxy.mxl.svc.cluster.local
+#
+#   Since hostNetwork is used, the headless Service endpoints resolve to
+#   the actual node IPs of all proxy pods. The subscription URL targets
+#   the specific publisher node.
+#
+# NOTE: The subscription URL below uses a placeholder. Before applying,
+#   replace PUBLISHER_NODE_IP with the actual writer node IP, or use the
+#   /v1/reload API at runtime after discovering the peer:
+#
+#   kubectl get endpoints mxl-fabrics-proxy -n mxl -o jsonpath='{.subsets[0].addresses[*].ip}'
+#
+###############################################################################
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mxl-fabrics-proxy-subscriber
+  namespace: mxl
+  labels:
+    app: mxl-fabrics-proxy
+    mxl-fabrics-proxy/role: subscriber
+data:
+  config.yaml: |
+    defaults:
+      provider: efa
+      tracing: false
+      labels:
+        cluster: mxl-on-eks
+        role: subscriber
+
+    # Local domain where subscribed remote flows are materialized.
+    # The reader pod accesses this same path via /dev/shm/mxl mount.
+    domains:
+      mxl-domain:
+        url: mxl:///dev/shm/mxl
+        labels:
+          description: "reader node local domain"
+
+    # Remote peers — defines the publisher proxy as a named remote.
+    # Endpoint is the writer node's IP (discovered from headless Service).
+    remotes:
+      publisher:
+        endpoint: 10.0.2.85:2283
+        provider: efa
+        domains:
+          mxl-domain: /dev/shm/mxl
+        labels:
+          role: publisher
+
+    # Subscriptions — pull all flows from the publisher's mxl-domain
+    # into our local mxl-domain.
+    #
+    # After deployment, use the /v1/reload API to update with actual
+    # flow IDs once the writer is producing:
+    #
+    #   curl -X POST http://<subscriber-node-ip>:2283/v1/reload
+    #
+    # Or patch this ConfigMap and restart the pod:
+    #
+    #   kubectl edit configmap mxl-fabrics-proxy-subscriber -n mxl
+    #   kubectl rollout restart daemonset/mxl-fabrics-proxy -n mxl
+    #
+    subscriptions:
+      mxl-domain:
+        - remote: publisher/mxl-domain
+          id: "5fbec3b1-1b0f-417d-9059-8b94a47197ed"

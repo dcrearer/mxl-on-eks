@@ -1,0 +1,36 @@
+###############################################################################
+# mxl-fabrics-proxy Headless Service
+#
+# Provides DNS-based discovery of all proxy pod endpoints.
+#
+# Since the Deployments use hostNetwork: true, the Service endpoints resolve
+# to the actual node IPs where the proxies run. This enables:
+#
+#   1. Peer discovery — look up all proxy endpoints:
+#      nslookup mxl-fabrics-proxy.mxl.svc.cluster.local
+#
+#   2. Metrics scraping — Prometheus can discover all proxies via the Service
+#
+#   3. Programmatic subscription setup — query endpoints API to find peer IPs:
+#      kubectl get endpoints mxl-fabrics-proxy -n mxl
+#
+# DNS records:
+#   mxl-fabrics-proxy.mxl.svc.cluster.local → [node-a-ip, node-b-ip]
+#
+###############################################################################
+apiVersion: v1
+kind: Service
+metadata:
+  name: mxl-fabrics-proxy
+  namespace: mxl
+  labels:
+    app: mxl-fabrics-proxy
+spec:
+  clusterIP: None
+  selector:
+    app: mxl-fabrics-proxy
+  ports:
+    - name: http-api
+      port: 2283
+      targetPort: 2283
+      protocol: TCP

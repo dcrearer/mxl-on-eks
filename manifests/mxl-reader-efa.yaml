@@ -1,0 +1,56 @@
+###############################################################################
+# MXL Reader — EFA Node (Subscriber Side)
+#
+# Runs the reader media function on the same EFA node as the subscriber proxy.
+# Reads flows from /dev/shm/mxl which the proxy materializes from remote peers.
+#
+# Colocated with: mxl-fabrics-proxy-subscriber
+# Node selector: mxl-fabrics-proxy/role=subscriber (same EFA node)
+#
+###############################################################################
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reader-media-function-efa
+  namespace: mxl
+  labels:
+    app: reader-media-function-efa
+    mxl-component: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: reader-media-function-efa
+  template:
+    metadata:
+      labels:
+        app: reader-media-function-efa
+        mxl-component: "true"
+    spec:
+      hostIPC: true
+      nodeSelector:
+        node.kubernetes.io/efa: "true"
+        mxl-fabrics-proxy/role: subscriber
+      containers:
+        - name: reader-container
+          image: ghcr.io/cbcrc/mxl-reader:latest
+          imagePullPolicy: Always
+          tty: true
+          stdin: true
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+              readOnly: true
+      volumes:
+        - name: mxl-domain
+          hostPath:
+            path: /dev/shm/mxl
+            type: DirectoryOrCreate
+      restartPolicy: Always

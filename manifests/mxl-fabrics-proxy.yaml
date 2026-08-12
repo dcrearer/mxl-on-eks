@@ -1,0 +1,243 @@
+###############################################################################
+# mxl-fabrics-proxy — Publisher Deployment (Writer-Side)
+#
+# Runs on the EFA node hosting the MXL writer. Exposes the local MXL domain
+# to remote peers over EFA/RDMA. Does not subscribe to any remote flows.
+#
+# Prerequisites:
+#   - Label the writer's EFA node:
+#     kubectl label node <node> mxl-fabrics-proxy/role=publisher
+#   - Apply the publisher ConfigMap:
+#     kubectl apply -f mxl-fabrics-proxy-publisher-config.yaml
+#
+# Remote peers connect to: mxl://<writer-node-ip>:2283/mxl-domain
+#
+###############################################################################
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mxl-fabrics-proxy-publisher
+  namespace: mxl
+  labels:
+    app: mxl-fabrics-proxy
+    mxl-fabrics-proxy/role: publisher
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mxl-fabrics-proxy
+      mxl-fabrics-proxy/role: publisher
+  template:
+    metadata:
+      labels:
+        app: mxl-fabrics-proxy
+        mxl-fabrics-proxy/role: publisher
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        node.kubernetes.io/efa: "true"
+        mxl-fabrics-proxy/role: publisher
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: init-shm-dir
+          image: busybox:latest
+          command:
+            - sh
+            - -c
+            - mkdir -p /dev/shm/mxl && chmod 1777 /dev/shm/mxl
+          volumeMounts:
+            - name: dev-shm
+              mountPath: /dev/shm
+          securityContext:
+            runAsUser: 0
+      containers:
+        - name: mxl-fabrics-proxy
+          image: jonasohland/mxl-fabrics-proxy:latest-efa
+          securityContext:
+            runAsUser: 0
+          args:
+            - --config
+            - /config/config.yaml
+            - --listen
+            - 0.0.0.0:2283
+            - --node
+            - $(NODE_IP)
+            - --log-level
+            - info
+          env:
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: GOMAXPROCS
+              value: "1"
+          ports:
+            - name: http-api
+              containerPort: 2283
+              hostPort: 2283
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "256Mi"
+              vpc.amazonaws.com/efa: 1
+            limits:
+              cpu: "2"
+              memory: "1Gi"
+              vpc.amazonaws.com/efa: 1
+          volumeMounts:
+            - name: dev-shm
+              mountPath: /dev/shm
+            - name: proxy-config
+              mountPath: /config
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 2283
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 2283
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: dev-shm
+          hostPath:
+            path: /dev/shm
+            type: Directory
+        - name: proxy-config
+          configMap:
+            name: mxl-fabrics-proxy-publisher
+---
+###############################################################################
+# mxl-fabrics-proxy — Subscriber Deployment (Reader-Side)
+#
+# Runs on the EFA node hosting the MXL reader. Exposes a local domain and
+# subscribes to flows from the publisher proxy over EFA/RDMA.
+#
+# Prerequisites:
+#   - Label the reader's EFA node:
+#     kubectl label node <node> mxl-fabrics-proxy/role=subscriber
+#   - Apply the subscriber ConfigMap:
+#     kubectl apply -f mxl-fabrics-proxy-subscriber-config.yaml
+#
+# After deployment:
+#   1. Discover publisher IP:
+#      kubectl get pod -n mxl -l mxl-fabrics-proxy/role=publisher \
+#        -o jsonpath='{.items[0].status.hostIP}'
+#
+#   2. Update ConfigMap with the publisher IP and reload:
+#      kubectl edit configmap mxl-fabrics-proxy-subscriber -n mxl
+#      kubectl rollout restart deployment/mxl-fabrics-proxy-subscriber -n mxl
+#
+#   Or use the runtime reload API:
+#      curl -X POST http://<subscriber-node-ip>:2283/v1/reload
+#
+###############################################################################
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mxl-fabrics-proxy-subscriber
+  namespace: mxl
+  labels:
+    app: mxl-fabrics-proxy
+    mxl-fabrics-proxy/role: subscriber
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: mxl-fabrics-proxy
+      mxl-fabrics-proxy/role: subscriber
+  template:
+    metadata:
+      labels:
+        app: mxl-fabrics-proxy
+        mxl-fabrics-proxy/role: subscriber
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        node.kubernetes.io/efa: "true"
+        mxl-fabrics-proxy/role: subscriber
+      terminationGracePeriodSeconds: 30
+      initContainers:
+        - name: init-shm-dir
+          image: busybox:latest
+          command:
+            - sh
+            - -c
+            - mkdir -p /dev/shm/mxl && chmod 1777 /dev/shm/mxl
+          volumeMounts:
+            - name: dev-shm
+              mountPath: /dev/shm
+          securityContext:
+            runAsUser: 0
+      containers:
+        - name: mxl-fabrics-proxy
+          image: jonasohland/mxl-fabrics-proxy:latest-efa
+          securityContext:
+            runAsUser: 0
+          args:
+            - --config
+            - /config/config.yaml
+            - --listen
+            - 0.0.0.0:2283
+            - --node
+            - $(NODE_IP)
+            - --log-level
+            - info
+          env:
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: GOMAXPROCS
+              value: "1"
+          ports:
+            - name: http-api
+              containerPort: 2283
+              hostPort: 2283
+              protocol: TCP
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "256Mi"
+              vpc.amazonaws.com/efa: 1
+            limits:
+              cpu: "2"
+              memory: "1Gi"
+              vpc.amazonaws.com/efa: 1
+          volumeMounts:
+            - name: dev-shm
+              mountPath: /dev/shm
+            - name: proxy-config
+              mountPath: /config
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 2283
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 2283
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: dev-shm
+          hostPath:
+            path: /dev/shm
+            type: Directory
+        - name: proxy-config
+          configMap:
+            name: mxl-fabrics-proxy-subscriber

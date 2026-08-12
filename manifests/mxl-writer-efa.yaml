@@ -1,0 +1,67 @@
+###############################################################################
+# MXL Writer — EFA Node (Publisher Side)
+#
+# Runs the writer media function on the same EFA node as the publisher proxy.
+# Writes flows into /dev/shm/mxl which the proxy exposes to remote peers.
+#
+# Colocated with: mxl-fabrics-proxy-publisher
+# Node selector: mxl-fabrics-proxy/role=publisher (same EFA node)
+#
+###############################################################################
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: writer-media-function-efa
+  namespace: mxl
+  labels:
+    app: writer-media-function-efa
+    mxl-component: "true"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: writer-media-function-efa
+  template:
+    metadata:
+      labels:
+        app: writer-media-function-efa
+        mxl-component: "true"
+    spec:
+      hostIPC: true
+      nodeSelector:
+        node.kubernetes.io/efa: "true"
+        mxl-fabrics-proxy/role: publisher
+      initContainers:
+        - name: init-domain
+          image: busybox:latest
+          command:
+            - sh
+            - -c
+            - |
+              mkdir -p /domain
+              cat > /domain/domain_def.json << 'EOF'
+              {"id":"a1b2c3d4-5678-9abc-def0-111222333444","label":"mxl-on-eks-efa","description":"mxl-domain-efa-publisher-node"}
+              EOF
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+      containers:
+        - name: writer-container
+          image: ghcr.io/cbcrc/mxl-writer:latest
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          volumeMounts:
+            - name: mxl-domain
+              mountPath: /domain
+      volumes:
+        - name: mxl-domain
+          hostPath:
+            path: /dev/shm/mxl
+            type: DirectoryOrCreate
+      restartPolicy: Always

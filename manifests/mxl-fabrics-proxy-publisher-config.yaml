@@ -1,0 +1,43 @@
+###############################################################################
+# mxl-fabrics-proxy ConfigMap — Publisher Role (Writer-Side)
+#
+# This config is for the proxy running on the node that hosts the MXL writer.
+# It exposes the local domain's flows to remote peers over EFA.
+# It does NOT subscribe to any remote flows.
+#
+# Usage:
+#   Apply this ConfigMap to the namespace, then label the writer node:
+#     kubectl label node <writer-node> mxl-fabrics-proxy/role=publisher
+#
+#   The DaemonSet on that node mounts this config and exposes flows.
+#
+# Remote peers (subscriber proxies) connect to:
+#   mxl://<writer-node-ip>:2283/mxl-domain
+#
+###############################################################################
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mxl-fabrics-proxy-publisher
+  namespace: mxl
+  labels:
+    app: mxl-fabrics-proxy
+    mxl-fabrics-proxy/role: publisher
+data:
+  config.yaml: |
+    defaults:
+      provider: efa
+      tracing: false
+      labels:
+        cluster: mxl-on-eks
+        role: publisher
+
+    # Local MXL domains exposed by this proxy.
+    # The writer media function writes flows into /dev/shm/mxl which is
+    # mounted at /domain inside the writer pod. The proxy reads from the
+    # same host-level /dev/shm/mxl path.
+    domains:
+      mxl-domain:
+        url: mxl:///dev/shm/mxl
+        labels:
+          description: "writer node local domain"
