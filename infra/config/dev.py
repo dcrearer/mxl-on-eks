@@ -11,7 +11,7 @@ DEV_CONFIG = {
     # Networking — single AZ for EFA colocation
     "availability_zone": "us-west-2a",
 
-    # EFA Node group (future Fabric API)
+    # EFA Node group (cross-node fabric transport)
     "instance_type": "c6i.32xlarge",
     "min_size": 2,
     "max_size": 2,

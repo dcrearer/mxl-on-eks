@@ -55,7 +55,7 @@ spec:
             runAsUser: 0
       containers:
         - name: mxl-fabrics-proxy
-          image: jonasohland/mxl-fabrics-proxy:latest-efa
+          image: jonasohland/mxl-fabrics-proxy:0.0.3-efa
           securityContext:
             runAsUser: 0
           args:
@@ -63,15 +63,9 @@ spec:
             - /config/config.yaml
             - --listen
             - 0.0.0.0:2283
-            - --node
-            - $(NODE_IP)
             - --log-level
             - info
           env:
-            - name: NODE_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
             - name: GOMAXPROCS
               value: "1"
           ports:
@@ -182,7 +176,7 @@ spec:
             runAsUser: 0
       containers:
         - name: mxl-fabrics-proxy
-          image: jonasohland/mxl-fabrics-proxy:latest-efa
+          image: jonasohland/mxl-fabrics-proxy:0.0.3-efa
           securityContext:
             runAsUser: 0
           args:
@@ -190,15 +184,9 @@ spec:
             - /config/config.yaml
             - --listen
             - 0.0.0.0:2283
-            - --node
-            - $(NODE_IP)
             - --log-level
             - info
           env:
-            - name: NODE_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.hostIP
             - name: GOMAXPROCS
               value: "1"
           ports:

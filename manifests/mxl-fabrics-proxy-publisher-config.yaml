@@ -28,6 +28,7 @@ data:
     defaults:
       provider: efa
       tracing: false
+      node: fe80::41a:7eff:fe86:2c99
       labels:
         cluster: mxl-on-eks
         role: publisher

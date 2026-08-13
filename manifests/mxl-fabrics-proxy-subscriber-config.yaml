@@ -38,6 +38,7 @@ data:
     defaults:
       provider: efa
       tracing: false
+      node: fe80::404:64ff:fee6:9043
       labels:
         cluster: mxl-on-eks
         role: subscriber
@@ -54,7 +55,7 @@ data:
     # Endpoint is the writer node's IP (discovered from headless Service).
     remotes:
       publisher:
-        endpoint: 10.0.2.85:2283
+        endpoint: 10.0.2.120:2283
         provider: efa
         domains:
           mxl-domain: /dev/shm/mxl
